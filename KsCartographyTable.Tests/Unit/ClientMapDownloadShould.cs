@@ -1,10 +1,7 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Reflection;
-using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using Kaisentlaia.KsCartographyTableMod.GameContent;
 using Microsoft.Data.Sqlite;
@@ -76,44 +73,6 @@ public class ClientMapDownloadShould
     }
 
     [Test]
-    public void RefreshOnlyVisibleDownloadedTerrainThroughTheVanillaRenderQueue()
-    {
-        var visiblePosition = new FastVec2i(100, 200);
-        var distantPosition = new FastVec2i(300, 400);
-        var pixels = new[] { 1, 2, 3 };
-        var queue = new ConcurrentQueue<ReadyMapPiece>();
-        var visible = new HashSet<FastVec2i> { visiblePosition };
-        var layer = CreateLayer(visible, queue);
-        var renderer = new MapDownloadRenderer(layer, Substitute.For<ILogger>());
-        var pieces = new Dictionary<FastVec2i, MapPieceDB>
-        {
-            [visiblePosition] = new MapPieceDB { Pixels = pixels },
-            [distantPosition] = new MapPieceDB { Pixels = [4, 5, 6] }
-        };
-
-        Assert.That(renderer.QueueVisiblePieces(pieces), Is.EqualTo(1));
-        Assert.That(queue.TryDequeue(out var ready), Is.True);
-        Assert.That(ready.Cord, Is.EqualTo(visiblePosition));
-        Assert.That(ready.Pixels, Is.SameAs(pixels));
-        Assert.That(queue, Is.Empty);
-
-        // Closing or moving the map changes the existing set; use the current
-        // view, rather than retaining visibility from when the download started.
-        visible.Clear();
-        Assert.That(renderer.QueueVisiblePieces(pieces), Is.Zero);
-        Assert.That(queue, Is.Empty);
-    }
-
-    [Test]
-    public void TolerateUnavailableMapLayerWithoutLosingThePersistedDownload()
-    {
-        var logger = Substitute.For<ILogger>();
-        var renderer = new MapDownloadRenderer(null, logger);
-        Assert.That(renderer.QueueVisiblePieces(new Dictionary<FastVec2i, MapPieceDB>()), Is.Zero);
-        logger.Received(1).Warning(Arg.Is<string>(message => message.Contains("Terrain is saved")));
-    }
-
-    [Test]
     public async Task ReportActualPersistedIdsInsteadOfHistoricalServerMappings()
     {
         string path = CreateMapInventory(10, 20, 30);
@@ -179,13 +138,4 @@ public class ClientMapDownloadShould
         Assert.That(snapshot.IsCompleted, Is.True, "Background map inventory did not finish.");
     }
 
-    private static ChunkMapLayer CreateLayer(HashSet<FastVec2i> visible, ConcurrentQueue<ReadyMapPiece> queue)
-    {
-        // Exercise the installed game's actual queue fields without constructing
-        // a GUI or starting its world-map worker in a unit test.
-        var layer = (ChunkMapLayer)RuntimeHelpers.GetUninitializedObject(typeof(ChunkMapLayer));
-        typeof(ChunkMapLayer).GetField("curVisibleChunks", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(layer, visible);
-        typeof(ChunkMapLayer).GetField("readyMapPieces", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(layer, queue);
-        return layer;
-    }
 }

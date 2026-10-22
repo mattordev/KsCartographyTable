@@ -57,7 +57,6 @@ namespace Kaisentlaia.KsCartographyTableMod.API.Client
         readonly ICoreClientAPI CoreClientAPI;
         readonly PlayerMapManager playerMapManager;
         SerialDatabaseWorker<ClientMapDownloadStore> downloadWorker;
-        MapDownloadRenderer renderer;
         readonly long tickListener;
         bool disposed;
         Upload upload;
@@ -83,7 +82,6 @@ namespace Kaisentlaia.KsCartographyTableMod.API.Client
             internal int Expected, Received;
             internal double Started = Now, LastActivity = Now;
         }
-        public ChunkMapLayer ChunkMapLayer => playerMapManager.ChunkMapLayer;
         string MapPath => System.IO.Path.Combine(Vintagestory.API.Config.GamePaths.DataPath, "Maps", CoreClientAPI.World.SavegameIdentifier + ".db");
         public ClientCartographyService(ICoreClientAPI api)
         {
@@ -269,8 +267,6 @@ namespace Kaisentlaia.KsCartographyTableMod.API.Client
             {
                 if (disposed || download != d) return;
                 d.Pending = false; d.Expected++; d.Received += packet.Pieces.Count; d.LastActivity = Now;
-                renderer ??= new MapDownloadRenderer(ChunkMapLayer, CoreClientAPI.Logger);
-                renderer.QueueVisiblePieces(packet.Pieces);
                 DownloadAck(d, packet.Sequence);
                 if (packet.IsFinalBatch)
                 {

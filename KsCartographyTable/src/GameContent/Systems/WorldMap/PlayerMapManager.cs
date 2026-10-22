@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using Kaisentlaia.KsCartographyTableMod.API.Common;
 using Vintagestory.API.Client;
 using Vintagestory.API.Config;
@@ -12,28 +11,10 @@ namespace Kaisentlaia.KsCartographyTableMod.GameContent
 {
 	public class PlayerMapManager : IDisposable
 	{
-        WorldMapManager WorldMapManager;
 		public ICoreClientAPI CoreClientAPI;
         private readonly List<IMapUploadSource> uploads = [];
-        ChunkMapLayer chunkMapLayer;
-        public ChunkMapLayer ChunkMapLayer
-        {
-            get {
-                if (chunkMapLayer == null)
-                {
-                    WorldMapManager = CoreClientAPI.ModLoader.GetModSystem<WorldMapManager>();
-                    if (WorldMapManager != null)
-                    {
-                        chunkMapLayer = WorldMapManager.MapLayers.FirstOrDefault((MapLayer ml) => ml is ChunkMapLayer) as ChunkMapLayer;                    
-                    }
-                }
-
-                return chunkMapLayer;
-            }
-        }
 		public PlayerMapManager(ICoreClientAPI api) {
 			CoreClientAPI = api;
-            WorldMapManager = CoreClientAPI.ModLoader.GetModSystem<WorldMapManager>();
 		}
 
         internal IMapUploadSource StartUpload(BlockEntityCartographyTable blockEntity, int batchSize)
