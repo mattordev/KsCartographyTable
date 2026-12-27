@@ -238,8 +238,17 @@ namespace Kaisentlaia.KsCartographyTableMod.API.Server
                 int failedSequence = state.Buffered.Count == 0 ? packet.Sequence : state.Buffered[0].Sequence;
                 FailUpload(state, failedSequence, new InvalidDataException("Invalid map pixels")); return;
             }
-            var snapshot = packet.IsFinalBatch && packet.IncludeWaypoints && Settings.WaypointUpload
-                ? serverWaypointManager.Capture(player, table, true) : null;
+            ServerWaypointManager.WaypointSnapshot snapshot;
+            try
+            {
+                snapshot = packet.IsFinalBatch && packet.IncludeWaypoints && Settings.WaypointUpload
+                    ? serverWaypointManager.Capture(player, table, true) : null;
+            }
+            catch (Exception error)
+            {
+                FailUpload(state, state.Buffered.Count == 0 ? packet.Sequence : state.Buffered[0].Sequence, error);
+                return;
+            }
             mainTrace?.Mark("validateAndSnapshot");
             state.Buffered.Add(packet); state.Expected++; state.LastActivity = Now;
             table.SetWriting(true);
@@ -382,7 +391,16 @@ namespace Kaisentlaia.KsCartographyTableMod.API.Server
             var state = new Download { Id = request.SessionId, Uid = player.PlayerUID, Player = player, Table = table, BlockId = request.BlockId,
                 StorageId = table.StorageId, LegacyIds = LegacyIds(table), Pending = true };
             downloads.Add(state.Id, state);
-            var snapshot = request.IncludeWaypoints && Settings.WaypointDownload ? serverWaypointManager.Capture(player, table) : null;
+            ServerWaypointManager.WaypointSnapshot snapshot;
+            try
+            {
+                snapshot = request.IncludeWaypoints && Settings.WaypointDownload ? serverWaypointManager.Capture(player, table) : null;
+            }
+            catch (Exception error)
+            {
+                FailDownload(state, error);
+                return;
+            }
             table.SetWriting(true);
             bool accepted = worker.TryEnqueue(dbSet =>
             {
@@ -398,8 +416,18 @@ namespace Kaisentlaia.KsCartographyTableMod.API.Server
                 state.Known = result.known; state.Pending = false; state.LastActivity = Now;
                 if (result.plan != null)
                 {
-                    state.Waypoints = serverWaypointManager.ApplyPlayerWaypoints(player, result.plan);
-                    state.AppliedWaypoints = true;
+                    try
+                    {
+                        state.Waypoints = serverWaypointManager.ApplyPlayerWaypoints(player, result.plan);
+                        state.AppliedWaypoints = true;
+                    }
+                    catch (Exception error)
+                    {
+                        // An exception in a main-thread completion callback must
+                        // release the table/session rather than escape into the game.
+                        FailDownload(state, error);
+                        return;
+                    }
                 }
                 SendNextDownload(state);
             }, error => FailDownload(state, error), request.KnownIds.Length * 16L);
