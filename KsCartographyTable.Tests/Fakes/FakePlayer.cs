@@ -4,6 +4,7 @@ using NSubstitute;
 using Vintagestory.API.Common;
 using Vintagestory.API.Common.Entities;
 using Vintagestory.API.Server;
+using Vintagestory.API.MathTools;
 
 namespace KsCartographyTable.test.Unit;
 
@@ -55,6 +56,18 @@ public class FakePlayer : IServerPlayer
     public FakePlayer(string guid)
     {
         playerUID = guid;
+    }
+
+    // Not exercised by the database tests; fail explicitly if a test starts
+    // depending on interaction range instead of silently allowing all actions.
+    public bool IsInInteractionRangeOf(BlockPos position, float range)
+    {
+        throw new NotImplementedException();
+    }
+
+    public bool IsInInteractionRangeOf(Entity entity, float range)
+    {
+        throw new NotImplementedException();
     }
 
     public PlayerGroupMembership GetGroup(int groupId)
