@@ -11,6 +11,7 @@ using NSubstitute;
 using Vintagestory.API.Common;
 using Vintagestory.API.MathTools;
 using Vintagestory.API.Server;
+using Vintagestory.API.Util;
 using Vintagestory.GameContent;
 
 namespace KsCartographyTable.test.Unit;
@@ -333,6 +334,78 @@ public class WaypointUploadShould
         Assert.That(applied.Synced, Is.False);
         Assert.That(live.Title, Is.EqualTo("User edited during the transfer"));
         Assert.That(live.Position.X, Is.EqualTo(11));
+    }
+
+    [Test]
+    public void DownloadedWaypointsUseVanillaTypesAndRoundTripThroughTheGameSerializer()
+    {
+        var root = StoredWaypoint("shared-root", "bob");
+        root.Pinned = true;
+        database.CreateWaypoints([root]);
+
+        var plan = manager.ReadPlayerWaypoints(manager.Capture(player, table), database);
+        Assert.That(ServerWaypointManager.AddDownloadedWaypoints(layer.Waypoints, plan), Is.EqualTo(1));
+        Assert.That(ServerWaypointManager.AddDownloadedWaypoints(layer.Waypoints, plan), Is.Zero);
+        var marker = layer.Waypoints.Single();
+        Assert.That(marker.GetType(), Is.EqualTo(typeof(Waypoint)));
+
+        // Both the vanilla world save and waypoint network packets use this
+        // exact serializer and list type.
+        var bytes = SerializerUtil.Serialize(layer.Waypoints);
+        var restored = SerializerUtil.Deserialize<List<Waypoint>>(bytes).Single();
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(restored.Guid, Is.EqualTo(marker.Guid));
+            Assert.That(restored.OwningPlayerUid, Is.EqualTo(player.PlayerUID));
+            Assert.That(restored.Title, Is.EqualTo(root.Title));
+            Assert.That(restored.Color, Is.EqualTo(root.Color));
+            Assert.That(restored.Icon, Is.EqualTo(root.Icon));
+            Assert.That(restored.Pinned, Is.True);
+            Assert.That(restored.Position.X, Is.EqualTo(root.Position.X));
+            Assert.That(restored.Position.Y, Is.EqualTo(root.Position.Y));
+            Assert.That(restored.Position.Z, Is.EqualTo(root.Position.Z));
+        }
+        // Previously tracked waypoints must also be restored as native markers.
+        layer.Waypoints.Clear();
+        var recovery = manager.ReadPlayerWaypoints(manager.Capture(player, table), database);
+        Assert.That(ServerWaypointManager.AddDownloadedWaypoints(layer.Waypoints, recovery), Is.EqualTo(1));
+        Assert.That(layer.Waypoints.Single().GetType(), Is.EqualTo(typeof(Waypoint)));
+        Assert.That(SerializerUtil.Deserialize<List<Waypoint>>(SerializerUtil.Serialize(layer.Waypoints)).Single().Guid,
+            Is.EqualTo(marker.Guid));
+    }
+
+    [Test]
+    public void NormalizeLeakedCartographyWaypointsWithoutLosingVanillaFields()
+    {
+        var leaked = StoredWaypoint("leaked");
+        leaked.Text = "Description";
+        leaked.ShowInWorld = true;
+        leaked.Temporary = true;
+        leaked.Pinned = true;
+        leaked.OwningPlayerGroupId = 42;
+        var native = new Waypoint { Guid = "native" };
+        layer.Waypoints.AddRange([leaked, native]);
+
+        Assert.That(ServerWaypointManager.NormalizeCartographyWaypoints(layer.Waypoints), Is.EqualTo(1));
+        Assert.That(ServerWaypointManager.NormalizeCartographyWaypoints(layer.Waypoints), Is.Zero);
+        Assert.That(layer.Waypoints[1], Is.SameAs(native));
+        var repaired = layer.Waypoints[0];
+        Assert.That(repaired.GetType(), Is.EqualTo(typeof(Waypoint)));
+        Assert.That(repaired.Position, Is.Not.SameAs(leaked.Position));
+        var restored = SerializerUtil.Deserialize<List<Waypoint>>(SerializerUtil.Serialize(layer.Waypoints))[0];
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(restored.Guid, Is.EqualTo(leaked.Guid));
+            Assert.That(restored.Title, Is.EqualTo(leaked.Title));
+            Assert.That(restored.Text, Is.EqualTo(leaked.Text));
+            Assert.That(restored.Color, Is.EqualTo(leaked.Color));
+            Assert.That(restored.Icon, Is.EqualTo(leaked.Icon));
+            Assert.That(restored.ShowInWorld, Is.True);
+            Assert.That(restored.Temporary, Is.True);
+            Assert.That(restored.Pinned, Is.True);
+            Assert.That(restored.OwningPlayerUid, Is.EqualTo(leaked.OwningPlayerUid));
+            Assert.That(restored.OwningPlayerGroupId, Is.EqualTo(42));
+        }
     }
 
     private WaypointSyncResult Upload() => manager.UpdateTableWaypoints(player, table.Pos, database);
