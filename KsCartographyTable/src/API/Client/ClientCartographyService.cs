@@ -317,6 +317,11 @@ namespace Kaisentlaia.KsCartographyTableMod.API.Client
             if (mapUpdated && blockEntity.IsAdvanced)
             {
                 KsCartographyTableModSystem.ShowChatMessage(CoreClientAPI, currentPlayer, CartographyTableLangCodes.PLAYER_MAP_UPDATED, $"{km2:F1}");
+                // Terrain is persisted, but the renderer owns its texture
+                // lifetime. Do not inject pixels into its private work queue.
+                CoreClientAPI.Logger.Notification("[kscartographytable] Downloaded map saved. Reopen the map or reconnect if terrain is not yet visible.");
+                if (!Settings.ImmersiveMode)
+                    CoreClientAPI.ShowChatMessage("Map data saved. Reopen the map or reconnect if the new terrain is not visible.");
             }
             if (waypointsUpdated)
             {
