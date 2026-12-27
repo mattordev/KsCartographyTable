@@ -110,6 +110,8 @@ namespace Kaisentlaia.KsCartographyTableMod.GameContent
 
         public void ResendWaypointsToAllPlayers()
         {
+            if (WaypointMapLayer == null) return;
+            NormalizeCartographyWaypoints(WaypointMapLayer.Waypoints);
             CoreServerAPI.World.AllOnlinePlayers.Foreach(player =>
             {
                 WorldMapManager.SendMapDataToClient(WaypointMapLayer, player as IServerPlayer, SerializerUtil.Serialize(GetPlayerWaypoints(player)));
@@ -125,6 +127,8 @@ namespace Kaisentlaia.KsCartographyTableMod.GameContent
                 CoreServerAPI.Logger.Error($"{CartographyTableConstants.MAP_EVENT} Resending waypoints to null player!");
                 return;
             }
+            if (WaypointMapLayer == null) return;
+            NormalizeCartographyWaypoints(WaypointMapLayer.Waypoints);
             foreach (Waypoint waypoint in WaypointMapLayer.Waypoints)
             {
                 if (toPlayer.PlayerUID == waypoint.OwningPlayerUid)
@@ -285,8 +289,53 @@ namespace Kaisentlaia.KsCartographyTableMod.GameContent
                 readDeleted ? GetDeletedWaypointsIds(player) : [], WaypointMapLayer?.Waypoints.Count ?? 0);
         }
 
-        private static Waypoint CloneWaypoint(Waypoint w) => new CartographyWaypoint(w)
-        { Position = w.Position.Clone(), OwningPlayerGroupId = w.OwningPlayerGroupId };
+        // CartographyWaypoint is a database-only subclass, not a registered
+        // subtype of the game's protobuf Waypoint. Never publish it to the
+        // vanilla layer: both save-game and map packets serialize List<Waypoint>.
+        internal static Waypoint CloneWaypoint(Waypoint w) => new Waypoint
+        {
+            Position = w.Position?.Clone(),
+            Guid = w.Guid,
+            OwningPlayerUid = w.OwningPlayerUid,
+            OwningPlayerGroupId = w.OwningPlayerGroupId,
+            Title = w.Title,
+            Text = w.Text,
+            Color = w.Color,
+            Icon = w.Icon,
+            Pinned = w.Pinned,
+            ShowInWorld = w.ShowInWorld,
+            Temporary = w.Temporary
+        };
+
+        // Repair this mod's leaked subtype if encountered, without deleting
+        // markers or modifying waypoints introduced by other mods.
+        internal static int NormalizeCartographyWaypoints(List<Waypoint> waypoints)
+        {
+            int repaired = 0;
+            for (int i = 0; i < waypoints.Count; i++)
+            {
+                if (waypoints[i] is not CartographyWaypoint) continue;
+                waypoints[i] = CloneWaypoint(waypoints[i]);
+                repaired++;
+            }
+            return repaired;
+        }
+
+        internal static int AddDownloadedWaypoints(List<Waypoint> live, WaypointDownloadPlan plan)
+        {
+            var before = plan.Snapshot.Current.Select(w => w.Guid).ToHashSet(StringComparer.Ordinal);
+            var liveIds = live.Select(w => w.Guid).ToHashSet(StringComparer.Ordinal);
+            int added = 0;
+            foreach (var w in plan.Final)
+            {
+                if (!before.Contains(w.Guid) && liveIds.Add(w.Guid))
+                {
+                    live.Add(CloneWaypoint(w));
+                    added++;
+                }
+            }
+            return added;
+        }
 
         internal WaypointSyncResult UpdateTableWaypoints(IServerPlayer player, BlockPos pos, ServerMapDB db)
         {
@@ -390,6 +439,7 @@ namespace Kaisentlaia.KsCartographyTableMod.GameContent
                     existing = CloneWaypoint(parent);
                     existing.Guid = Guid.NewGuid().ToString();
                     existing.OwningPlayerUid = snapshot.Uid;
+                    existing.OwningPlayerGroupId = -1;
                     current.Add(existing);
                     created++;
                 }
@@ -421,13 +471,17 @@ namespace Kaisentlaia.KsCartographyTableMod.GameContent
         // Merge on the game thread. Preserve edits/deletions made while SQL was running.
         internal WaypointSyncResult ApplyPlayerWaypoints(IPlayer player, WaypointDownloadPlan plan)
         {
-            var before = plan.Snapshot.Current.ToDictionary(w => w.Guid);
-            var after = plan.Final.ToDictionary(w => w.Guid);
+            // Historical maps can contain duplicate GUIDs. Do not crash on
+            // ToDictionary; keep the first snapshot entry for each valid ID.
+            var before = plan.Snapshot.Current.Where(w => !string.IsNullOrEmpty(w.Guid))
+                .GroupBy(w => w.Guid, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+            var after = plan.Final.Where(w => !string.IsNullOrEmpty(w.Guid))
+                .GroupBy(w => w.Guid, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
             var live = WaypointMapLayer.Waypoints;
             int added = 0, edited = 0, deleted = 0;
             foreach (var w in live.Where(w => w.OwningPlayerUid == player.PlayerUID).ToList())
             {
-                if (!before.TryGetValue(w.Guid, out var original) || !SameWaypoint(w, original)) continue;
+                if (string.IsNullOrEmpty(w.Guid) || !before.TryGetValue(w.Guid, out var original) || !SameWaypoint(w, original)) continue;
                 if (!after.TryGetValue(w.Guid, out var replacement))
                 {
                     live.Remove(w); AddDeletedWaypointId(w, player); deleted++;
@@ -438,9 +492,7 @@ namespace Kaisentlaia.KsCartographyTableMod.GameContent
                     w.Icon = replacement.Icon; w.Pinned = replacement.Pinned; edited++;
                 }
             }
-            var liveIds = live.Select(w => w.Guid).ToHashSet();
-            foreach (var w in plan.Final)
-                if (!before.ContainsKey(w.Guid) && liveIds.Add(w.Guid)) { live.Add(w); added++; }
+            added = AddDownloadedWaypoints(live, plan);
             if (added + edited + deleted > 0) ResendWaypointsToPlayer(player as IServerPlayer);
             return new(added, edited, 0, deleted);
         }
